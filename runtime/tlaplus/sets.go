@@ -10,7 +10,7 @@ import "slices"
 // pred holds the infinite case: a plain characteristic predicate, with no
 // backing slice at all. Which branch a value is in is fixed once, at
 // construction — MkSet and the finite-producing operations below build the
-// elems branch, Collect and Nat/Int build the pred branch — and nothing here
+// elems branch, Collect and Nat/Int/Seq build the pred branch — and nothing here
 // inspects one field to decide how to treat the other.
 //
 // The finite branch keeps every property this type had before the infinite
@@ -494,7 +494,8 @@ func Pick[T any](s Set[T]) T {
 // set: nothing here can tell the difference at runtime, and every function
 // above that treats a Collect-built value as infinite — panicking where
 // enumeration would otherwise be needed — relies on that being true by
-// construction rather than checked. NatSet/IntSet (naturals.go) are the
+// construction rather than checked. NatSet/IntSet (naturals.go) and SeqSet
+// (sequences.go, which builds Seq({}) as a finite set instead) are the
 // primitive callers; every other predicate set built in this file (SetFilter's
 // infinite branch, SetUnion/SetIntersect/SetDifference's infinite-tagged
 // results) composes one of those with more predicates, so the property is

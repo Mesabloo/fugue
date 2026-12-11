@@ -640,6 +640,17 @@ namespace SurfaceTLAPlus.Parser
           | .«**» | .«\bigcirc» | .«\bullet» | .«\o » _ | .«\star» | .«\X » _ | .«.» => .left
         | _ => .none
 
+      /-- Whether two infix operators are the same operator, whichever of its synonymous spellings
+      each was written with (`\o`/`\circ`, `/\`/`\land`, `=<`/`<=`/`\leq`, …). Derived equality on
+      `InfixOperator` also compares which spelling was written, so it tells two spellings of one
+      operator apart. -/
+      def TLAPlus.InfixOperator.sameOperator : SurfaceTLAPlus.InfixOperator → SurfaceTLAPlus.InfixOperator → Bool
+        | .«(+) » _, .«(+) » _ | .«(-) » _, .«(-) » _ | .«(.) » _, .«(.) » _ | .«(/) » _, .«(/) » _
+          | .«(\X) » _, .«(\X) » _ | .«\X » _, .«\X » _ | .«/= » _, .«/= » _ | .«/\ » _, .«/\ » _
+          | .«<=> » _, .«<=> » _ | .«=< » _, .«=< » _ | .«>= » _, .«>= » _ | .«\/ » _, .«\/ » _
+          | .«\cap » _, .«\cap » _ | .«\cup » _, .«\cup » _ | .«\o » _, .«\o » _ => true
+        | op₁, op₂ => op₁ = op₂
+
       def checkConflicts {α β γ σ ε m} [Monad m] [HasPrecedence β] [HasPrecedence γ] [Parser.Stream σ α] [Parser.Error ε σ α] [ToString β] [ToString γ]
         (op₁ : β) (op₂ : γ) : ParserT ε σ α m PUnit := do
           if HasPrecedence.conflicts op₁ op₂ then
@@ -706,7 +717,7 @@ namespace SurfaceTLAPlus.Parser
                       else if HasPrecedence.blt opIn opPre then
                         output := pushOperatorOntoOutput (.prefix opPre) output
                     | .infix opIn' =>
-                      if opIn = opIn' then
+                      if TLAPlus.InfixOperator.sameOperator opIn opIn' then
                         match TLAPlus.InfixOperator.assoc opIn with
                           | .left => output := pushOperatorOntoOutput (.infix opIn') output
                           | .right => break

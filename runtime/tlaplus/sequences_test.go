@@ -180,6 +180,161 @@ func TestTailRepeatedly(t *testing.T) {
 	}
 }
 
+// TestConcat covers the ordering of the two operands, both kinds of empty
+// sequence on either side, and that neither operand is written through.
+func TestConcat(t *testing.T) {
+	var zero Seq[Int]
+	for _, c := range []struct {
+		name string
+		s, u Seq[Int]
+		want []Int
+	}{
+		{"both non-empty", intSeq(1, 2), intSeq(3, 4, 5), ints(1, 2, 3, 4, 5)},
+		{"empty left", intSeq(), intSeq(3), ints(3)},
+		{"empty right", intSeq(1), intSeq(), ints(1)},
+		{"zero value left", zero, intSeq(3), ints(3)},
+		{"zero value right", intSeq(1), zero, ints(1)},
+		{"both zero value", zero, zero, ints()},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := asInts(Concat(c.s, c.u)); !intsEqual(got, c.want) {
+				t.Errorf("Concat = %v, want %v", got, c.want)
+			}
+		})
+	}
+
+	s := seqWithSpareCapacity(1, 2)
+	_ = Concat(s, intSeq(9))
+	if got := asInts(Append(s, MkInt(3))); !intsEqual(got, ints(1, 2, 3)) {
+		t.Errorf("Concat wrote through its left operand's spare capacity: %v", got)
+	}
+	if got := asInts(s); !intsEqual(got, ints(1, 2)) {
+		t.Errorf("Concat mutated its left operand: %v", got)
+	}
+}
+
+// TestSubSeq covers the inclusive bounds, the whole sequence, a single
+// element, and n < m giving the empty sequence even with both indices out of
+// range.
+func TestSubSeq(t *testing.T) {
+	s := intSeq(10, 20, 30, 40)
+	var zero Seq[Int]
+	for _, c := range []struct {
+		name string
+		s    Seq[Int]
+		m, n int
+		want []Int
+	}{
+		{"middle", s, 2, 3, ints(20, 30)},
+		{"whole", s, 1, 4, ints(10, 20, 30, 40)},
+		{"single", s, 4, 4, ints(40)},
+		{"n < m", s, 3, 2, ints()},
+		{"n < m out of range", s, 9, -3, ints()},
+		{"n < m on the zero value", zero, 1, 0, ints()},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := asInts(SubSeq(c.s, MkInt(c.m), MkInt(c.n))); !intsEqual(got, c.want) {
+				t.Errorf("SubSeq(%d, %d) = %v, want %v", c.m, c.n, got, c.want)
+			}
+		})
+	}
+
+	// A subsequence shares s's backing array, so Append onto it must not
+	// overwrite s's later elements.
+	mid := SubSeq(s, MkInt(1), MkInt(2))
+	_ = Append(mid, MkInt(99))
+	if got := asInts(s); !intsEqual(got, ints(10, 20, 30, 40)) {
+		t.Errorf("Append onto a SubSeq wrote through to s: %v", got)
+	}
+}
+
+func TestSubSeqOutOfBoundsPanics(t *testing.T) {
+	s := intSeq(1, 2, 3)
+	for name, mn := range map[string][2]int{
+		"m below 1":   {0, 2},
+		"n above Len": {2, 4},
+		"empty s":     {1, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("SubSeq(%d, %d) did not panic", mn[0], mn[1])
+				}
+			}()
+			src := s
+			if name == "empty s" {
+				src = intSeq()
+			}
+			SubSeq(src, MkInt(mn[0]), MkInt(mn[1]))
+		})
+	}
+}
+
+// TestSeqSet covers membership over a finite and an infinite base set, and
+// Seq({}) being the finite set {<<>>} rather than a predicate set.
+func TestSeqSet(t *testing.T) {
+	seqs := SeqSet(IntOrd, intSet(1, 2))
+	for _, c := range []struct {
+		s    Seq[Int]
+		want bool
+	}{
+		{intSeq(), true},
+		{intSeq(1, 2, 1), true},
+		{intSeq(1, 3), false},
+	} {
+		if got := SetIn(SeqOrd(IntOrd), seqs, c.s); got != c.want {
+			t.Errorf("%v \\in Seq({1, 2}) = %v, want %v", asInts(c.s), got, c.want)
+		}
+	}
+
+	overNat := SeqSet(IntOrd, NatSet())
+	if !SetIn(SeqOrd(IntOrd), overNat, intSeq(0, 5)) {
+		t.Errorf("<<0, 5>> \\notin Seq(Nat)")
+	}
+	if SetIn(SeqOrd(IntOrd), overNat, intSeq(-1)) {
+		t.Errorf("<<-1>> \\in Seq(Nat)")
+	}
+
+	empty := SeqSet(IntOrd, intSet())
+	if got := Cardinality(empty); !eqInt(got, 1) {
+		t.Errorf("Cardinality(Seq({})) = %v, want 1", got)
+	}
+	if !SetIn(SeqOrd(IntOrd), empty, intSeq()) {
+		t.Errorf("<<>> \\notin Seq({})")
+	}
+
+	defer func() {
+		if recover() == nil {
+			t.Errorf("Cardinality(Seq({1, 2})) did not panic")
+		}
+	}()
+	Cardinality(seqs)
+}
+
+// TestSelectSeq covers order preservation, repeated elements, nothing and
+// everything selected, and the zero value.
+func TestSelectSeq(t *testing.T) {
+	even := func(x Int) Bool { return Bool(eqInt(Mod(x, MkInt(2)), 0)) }
+	var zero Seq[Int]
+	for _, c := range []struct {
+		name string
+		s    Seq[Int]
+		want []Int
+	}{
+		{"mixed", intSeq(4, 1, 2, 2, 7, 6), ints(4, 2, 2, 6)},
+		{"none selected", intSeq(1, 3), ints()},
+		{"all selected", intSeq(2, 4), ints(2, 4)},
+		{"empty", intSeq(), ints()},
+		{"zero value", zero, ints()},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := asInts(SelectSeq(c.s, even)); !intsEqual(got, c.want) {
+				t.Errorf("SelectSeq = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 func TestHeadTailEmptyPanics(t *testing.T) {
 	for name, f := range map[string]func(){
 		"Head": func() { Head(Seq[Int]{}) },

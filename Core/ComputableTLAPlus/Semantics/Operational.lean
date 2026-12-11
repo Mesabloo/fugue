@@ -470,7 +470,7 @@ inductive EvalPath (Ξ : OperatorEnv) (Ω : Model Value) :
 arms evaluate every argument through an ordinary `Eval` premise, the same per-argument style
 `Eval.fnCall`/`Eval.except`/`Eval.recordAccess` already use elsewhere in this file — `EvalList`'s
 old "evaluate every argument uniformly, then hand `EvalBuiltin` the values" no longer fits once an
-argument can be an *operator* reference rather than a value (`bagOfAll`/`mkSeq`, whose own argument
+argument can be an *operator* reference rather than a value (`bagOfAll`/`mkSeq`/`selectSeq`, whose own argument
 `F` is called via a synthesized `.opCall` under a fresh binder, mirroring `Eval.forall_true`/
 `Eval.map'`/`Eval.fn`'s existence-law style rather than being evaluated itself). Strict in argument
 kinds otherwise: an arm exists only for the shapes the operator is defined on. Covers every
@@ -481,7 +481,7 @@ unspecified at this layer).
 
 Set-valued results are given by a `ZFSet`/`zflean` term wherever one exists (`∪`/`∩`/`\` for the
 set combinators, `f.Dom` for `DOMAIN`), and by a closed-form `Value` builder otherwise
-(`Value.intRange` for `..`). `bagOfAll`/`mkSeq` characterise their result by an existence law
+(`Value.intRange` for `..`). `bagOfAll`/`mkSeq`/`selectSeq` characterise their result by an existence law
 instead, same reason `Eval.fn`/`Eval.map'` do: "which value did `F` return at `w`" is itself an
 `Eval` fact, not a closed-form term.
 
@@ -605,6 +605,23 @@ inductive EvalBuiltin (Ξ : OperatorEnv) (Ω : Model Value) :
   | append {M : Memory Value} {a₁ a₂ : Expression Typ} {vs : List Value} {x : Value}
       (h₁ : Eval Ξ Ω M a₁ (Value.ofSeq vs)) (h₂ : Eval Ξ Ω M a₂ x) :
       EvalBuiltin Ξ Ω M .append [a₁, a₂] (Value.ofSeq (vs ++ [x]))
+  | concat {M : Memory Value} {a₁ a₂ : Expression Typ} {vs ws : List Value}
+      (h₁ : Eval Ξ Ω M a₁ (Value.ofSeq vs)) (h₂ : Eval Ξ Ω M a₂ (Value.ofSeq ws)) :
+      EvalBuiltin Ξ Ω M .concat [a₁, a₂] (Value.ofSeq (vs ++ ws))
+  -- `SubSeq(s, m, n)` is `[i \in 1 .. (1 + n - m) |-> s[i + m - 1]]`: the elements from index `m` to
+  -- `n` inclusive when both lie in `1 .. Len(s)`, and `<<>>` whenever `n < m`, whatever `m`/`n` are.
+  -- Any other `m`/`n` index `s` outside its domain, so there is no rule for them.
+  | subSeq {M : Memory Value} {a₁ a₂ a₃ : Expression Typ} {vs : List Value} {m n : ℤ}
+      (h₁ : Eval Ξ Ω M a₁ (Value.ofSeq vs)) (h₂ : Eval Ξ Ω M a₂ (Value.ofInt m))
+      (h₃ : Eval Ξ Ω M a₃ (Value.ofInt n)) (hm : 1 ≤ m) (hmn : m ≤ n) (hn : n ≤ vs.length) :
+      EvalBuiltin Ξ Ω M .subSeq [a₁, a₂, a₃]
+        (Value.ofSeq ((vs.drop (m - 1).toNat).take (n - m + 1).toNat))
+  | subSeq_empty {M : Memory Value} {a₁ a₂ a₃ : Expression Typ} {vs : List Value} {m n : ℤ}
+      (h₁ : Eval Ξ Ω M a₁ (Value.ofSeq vs)) (h₂ : Eval Ξ Ω M a₂ (Value.ofInt m))
+      (h₃ : Eval Ξ Ω M a₃ (Value.ofInt n)) (h : n < m) :
+      EvalBuiltin Ξ Ω M .subSeq [a₁, a₂, a₃] (Value.ofSeq [])
+  | seqSet {M : Memory Value} {a : Expression Typ} {S : Value} (h : Eval Ξ Ω M a S) :
+      EvalBuiltin Ξ Ω M .seqSet [a] (Value.seqSet S)
   -- strings are already their code-point sequence, so `StrToSeq` is the identity
   | strToSeq {M : Memory Value} {a : Expression Typ} {v : Value} (h : Eval Ξ Ω M a v) :
       EvalBuiltin Ξ Ω M .strToSeq [a] v
@@ -701,6 +718,16 @@ inductive EvalBuiltin (Ξ : OperatorEnv) (Ω : Model Value) :
       (hof : ∀ w ∈ Value.rawDom Bval, ZFSet.pair (img w) (Value.ofNat
           (hfin.sum (λ w' ↦ if img w' = img w then Value.copiesInRaw w' Bval else 0))) ∈ v) :
       EvalBuiltin Ξ Ω M .bagOfAll [F, B] v
+  -- `SelectSeq(s, Test)`: the elements of `s` on which `Test` holds, in their original order. Same
+  -- existence-law/synthesized-`.opCall` style as `mkSeq` above: `img w` is `Test`'s value at the
+  -- element `w`. `hbool` requires that value to be a boolean at every element, so the filter never
+  -- treats a non-boolean answer as `FALSE`.
+  | selectSeq {M : Memory Value} {S F : Expression Typ} {vs : List Value}
+      (hS : Eval Ξ Ω M S (Value.ofSeq vs)) (img : Value → Value) (L : Finset String)
+      (himg : ∀ z, z ∉ L → ∀ w ∈ vs, Eval Ξ Ω (M.insert z w)
+        (.opCall F [.var (.var "_") (.free z)]) (img w))
+      (hbool : ∀ w ∈ vs, IsBool (img w)) :
+      EvalBuiltin Ξ Ω M .selectSeq [S, F] (Value.ofSeq (vs.filter (img · = Value.tru)))
 end
 
 /-! ## Coercions -/
@@ -876,8 +903,8 @@ private def ArgsDet (Ξ : OperatorEnv) (Ω : Model Value) (M : Memory Value)
   ∀ a ∈ args, ∀ x y : Value, Eval Ξ Ω M a x → Eval Ξ Ω M a y → x = y
 
 /-- Determinism at the first argument position, read off the whole argument list's. Every
-`EvalBuiltin` arm reconciles one or two argument positions; `argDet₁`/`argDet₂` name those two, so
-the membership proof is written once instead of in each arm. -/
+`EvalBuiltin` arm reconciles up to three argument positions; `argDet₁`/`argDet₂`/`argDet₃` name
+them, so the membership proof is written once instead of in each arm. -/
 private theorem argDet₁ {Ξ : OperatorEnv} {Ω : Model Value} {M : Memory Value}
     {a : Expression Typ} {as : List (Expression Typ)} {x y : Value}
     (hdet : ArgsDet Ξ Ω M (a :: as)) (hx : Eval Ξ Ω M a x) (hy : Eval Ξ Ω M a y) : x = y :=
@@ -889,6 +916,13 @@ private theorem argDet₂ {Ξ : OperatorEnv} {Ω : Model Value} {M : Memory Valu
     (hdet : ArgsDet Ξ Ω M (a₁ :: a₂ :: as)) (hx : Eval Ξ Ω M a₂ x) (hy : Eval Ξ Ω M a₂ y) : x = y :=
   argDet₁ (λ b hb ↦ hdet b (List.mem_cons_of_mem _ hb)) hx hy
 
+/-- Determinism at the third argument position — `argDet₂` one position along. -/
+private theorem argDet₃ {Ξ : OperatorEnv} {Ω : Model Value} {M : Memory Value}
+    {a₁ a₂ a₃ : Expression Typ} {as : List (Expression Typ)} {x y : Value}
+    (hdet : ArgsDet Ξ Ω M (a₁ :: a₂ :: a₃ :: as)) (hx : Eval Ξ Ω M a₃ x)
+    (hy : Eval Ξ Ω M a₃ y) : x = y :=
+  argDet₂ (λ b hb ↦ hdet b (List.mem_cons_of_mem _ hb)) hx hy
+
 /-- Determinism for the builtin-operator relation, relative to determinism at each of its argument
 positions: each `(op, args)` pair `EvalBuiltin` is defined on denotes a single value. An argument is
 an `Eval` sub-derivation rather than a bare `Value`, so a same-`op` pair of derivations is first
@@ -899,17 +933,18 @@ The argument hypothesis is exactly what `evalUnique'` carries as its `motive_4`,
 a premise here rather than an appeal to `evalUnique'`: that theorem's own `opCall_builtin` step is
 this lemma's caller. `evalBuiltinUnique` is the same statement against full `Eval` determinism.
 
-`hne1`/`hne2` exclude `mkSeq`/`bagOfAll`: `ArgsDet` cannot reconcile their own `img`, which lives at
-`M.insert z w` under a fresh binder rather than at `M` — those two are handled by their callers
-directly (`mkSeq_graph_ext`/`bagOfAll_graph_ext`) before ever reaching this lemma, so its own
-`cases h₁` only needs to *discharge*, not solve, those two cases. -/
+`hne1`/`hne2`/`hne3` exclude `mkSeq`/`bagOfAll`/`selectSeq`: `ArgsDet` cannot reconcile their own
+`img`, which lives at `M.insert z w` under a fresh binder rather than at `M` — those three are
+handled by their callers directly before ever reaching this lemma, so its own `cases h₁` only needs
+to *discharge*, not solve, those three cases. -/
 private theorem evalBuiltinUnique_of {Ξ : OperatorEnv} {Ω : Model Value} {M : Memory Value}
     {op : BuiltinOp} {args : List (Expression Typ)} {v w : Value} (hdet : ArgsDet Ξ Ω M args)
-    (hne1 : op ≠ .mkSeq) (hne2 : op ≠ .bagOfAll)
+    (hne1 : op ≠ .mkSeq) (hne2 : op ≠ .bagOfAll) (hne3 : op ≠ .selectSeq)
     (h₁ : EvalBuiltin Ξ Ω M op args v) (h₂ : EvalBuiltin Ξ Ω M op args w) : v = w := by
   cases h₁ with
   | mkSeq _ _ _ _ _ _ => nomatch hne1 rfl
   | bagOfAll _ _ _ _ _ _ _ => nomatch hne2 rfl
+  | selectSeq _ _ _ _ _ => nomatch hne3 rfl
   | eq_pos p₁ p₂ =>
     cases h₂ with
     | eq_pos _ _ => rfl
@@ -1170,6 +1205,29 @@ private theorem evalBuiltinUnique_of {Ξ : OperatorEnv} {Ω : Model Value} {M : 
   | append p₁ p₂ =>
     cases h₂ with
     | append q₁ q₂ => rw [Value.ofSeq_inj.mp (argDet₁ hdet p₁ q₁), argDet₂ hdet p₂ q₂]
+  | concat p₁ p₂ =>
+    cases h₂ with
+    | concat q₁ q₂ =>
+      rw [Value.ofSeq_inj.mp (argDet₁ hdet p₁ q₁), Value.ofSeq_inj.mp (argDet₂ hdet p₂ q₂)]
+  | subSeq p₁ p₂ p₃ _ hmn _ =>
+    cases h₂ with
+    | subSeq q₁ q₂ q₃ _ _ _ =>
+      rw [Value.ofSeq_inj.mp (argDet₁ hdet p₁ q₁), Value.ofInt_inj.mp (argDet₂ hdet p₂ q₂),
+        Value.ofInt_inj.mp (argDet₃ hdet p₃ q₃)]
+    | subSeq_empty _ q₂ q₃ h =>
+      obtain rfl := Value.ofInt_inj.mp (argDet₂ hdet p₂ q₂)
+      obtain rfl := Value.ofInt_inj.mp (argDet₃ hdet p₃ q₃)
+      omega
+  | subSeq_empty _ p₂ p₃ h =>
+    cases h₂ with
+    | subSeq _ q₂ q₃ _ hmn _ =>
+      obtain rfl := Value.ofInt_inj.mp (argDet₂ hdet p₂ q₂)
+      obtain rfl := Value.ofInt_inj.mp (argDet₃ hdet p₃ q₃)
+      omega
+    | subSeq_empty _ _ _ _ => rfl
+  | seqSet p =>
+    cases h₂ with
+    | seqSet q => rw [argDet₁ hdet p q]
   | strToSeq p =>
     cases h₂ with
     | strToSeq q => exact argDet₁ hdet p q
@@ -1334,6 +1392,16 @@ private theorem argsDet_two {Ξ : OperatorEnv} {Ω : Model Value} {M : Memory Va
   · exact λ x y hx hy ↦ (ih₁ hx).symm.trans (ih₁ hy)
   · exact argsDet_one ih₂ a ha
 
+/-- `argsDet_one` at three arguments. -/
+private theorem argsDet_three {Ξ : OperatorEnv} {Ω : Model Value} {M : Memory Value}
+    {a₁ a₂ a₃ : Expression Typ} {v₁ v₂ v₃ : Value}
+    (ih₁ : ∀ {w : Value}, Eval Ξ Ω M a₁ w → v₁ = w) (ih₂ : ∀ {w : Value}, Eval Ξ Ω M a₂ w → v₂ = w)
+    (ih₃ : ∀ {w : Value}, Eval Ξ Ω M a₃ w → v₃ = w) : ArgsDet Ξ Ω M [a₁, a₂, a₃] := by
+  intro a ha
+  rcases List.mem_cons.mp ha with rfl | ha
+  · exact λ x y hx hy ↦ (ih₁ hx).symm.trans (ih₁ hy)
+  · exact argsDet_two ih₂ ih₃ a ha
+
 /-- Two `mkSeq` existence-law witnesses over the same range, with `img`/`img'` already known to
 agree pointwise there, denote the same graph — the `ZFSet.ext` argument `evalUnique'`'s own
 self-contained `mkSeq` case and `evalBuiltinUnique`'s external one both need, factored out since
@@ -1381,6 +1449,16 @@ private theorem bagOfAll_graph_ext {Bval v w : Value} {img img' : Value → Valu
     rw [← himgeq u huB, ← hsumeq (img u)]
     exact hof u huB
 
+/-- `selectSeq`'s own version of `mkSeq_graph_ext`: two existence-law witnesses over the same
+sequence, `img`/`img'` agreeing at each of its elements, select the same subsequence. -/
+private theorem selectSeq_filter_ext {vs : List Value} {img img' : Value → Value}
+    (himgeq : ∀ u ∈ vs, img u = img' u) :
+    Value.ofSeq (vs.filter (img · = Value.tru)) = Value.ofSeq (vs.filter (img' · = Value.tru)) := by
+  congr 1
+  apply List.filter_congr
+  intro u hu
+  rw [himgeq u hu]
+
 /-- `evalUnique'`'s `motive_4`: `EvalBuiltin`'s share of the big mutual determinism induction.
 *Argument-wise* determinism (`ArgsDet`) for every arm except `mkSeq`/`bagOfAll`, whose second
 argument is never itself evaluated at `M` — only a synthesized `.opCall` under a fresh binder is,
@@ -1393,6 +1471,7 @@ private def EvalBuiltinMotive (Ξ : OperatorEnv) (Ω : Model Value) (M : Memory 
   match op with
   | .mkSeq => ∀ {w}, EvalBuiltin Ξ Ω M .mkSeq args w → v = w
   | .bagOfAll => ∀ {w}, EvalBuiltin Ξ Ω M .bagOfAll args w → v = w
+  | .selectSeq => ∀ {w}, EvalBuiltin Ξ Ω M .selectSeq args w → v = w
   | _ => ArgsDet Ξ Ω M args
 
 /-- Evaluation is deterministic: an expression denotes at most one value. Proved through the mutual
@@ -1460,8 +1539,9 @@ theorem evalUnique' {Ξ : OperatorEnv} {Ω : Model Value} {M : Memory Value}
       cases op with
       | mkSeq => exact ihb hb'
       | bagOfAll => exact ihb hb'
+      | selectSeq => exact ihb hb'
       | _ =>
-        refine evalBuiltinUnique_of ihb ?_ ?_ hb hb'
+        refine evalBuiltinUnique_of ihb ?_ ?_ ?_ hb hb'
         all: decide
   | forall_true L hdom hall ihdom ihall =>
     intro w h₂; cases h₂ with
@@ -1607,8 +1687,8 @@ theorem evalUnique' {Ξ : OperatorEnv} {Ω : Model Value} {M : Memory Value}
   | implies_f _ _ ih₁ ih₂ | cup _ _ ih₁ ih₂ | cap _ _ ih₁ ih₂ | setMinus _ _ ih₁ ih₂
   | cartesianProduct _ _ ih₁ ih₂ | plus _ _ ih₁ ih₂ | minus _ _ ih₁ ih₂ | times _ _ ih₁ ih₂
   | intDiv _ _ ih₁ ih₂ | mod _ _ ih₁ ih₂ | pow _ _ ih₁ ih₂ | dotdot _ _ ih₁ ih₂
-  | append _ _ ih₁ ih₂ | bagAdd _ _ ih₁ ih₂ | bagSub _ _ ih₁ ih₂ | copiesIn _ _ ih₁ ih₂
-  | eq_neg _ _ _ ih₁ ih₂ | neq_pos _ _ _ ih₁ ih₂ | iff_t _ _ _ ih₁ ih₂ | inSet_pos _ _ _ ih₁ ih₂
+  | append _ _ ih₁ ih₂ | concat _ _ ih₁ ih₂ | bagAdd _ _ ih₁ ih₂ | bagSub _ _ ih₁ ih₂
+  | copiesIn _ _ ih₁ ih₂ | eq_neg _ _ _ ih₁ ih₂ | neq_pos _ _ _ ih₁ ih₂ | iff_t _ _ _ ih₁ ih₂ | inSet_pos _ _ _ ih₁ ih₂
   | inSet_neg _ _ _ ih₁ ih₂ | notInSet_pos _ _ _ ih₁ ih₂ | notInSet_neg _ _ _ ih₁ ih₂
   | subseteq_pos _ _ _ ih₁ ih₂ | subseteq_neg _ _ _ ih₁ ih₂ | lt_pos _ _ _ ih₁ ih₂
   | lt_neg _ _ _ ih₁ ih₂ | gt_pos _ _ _ ih₁ ih₂ | gt_neg _ _ _ ih₁ ih₂ | leq_pos _ _ _ ih₁ ih₂
@@ -1619,7 +1699,9 @@ theorem evalUnique' {Ξ : OperatorEnv} {Ω : Model Value} {M : Memory Value}
   | neg_t _ ih₁ | neg_f _ ih₁ | unaryMinus _ ih₁ | len _ ih₁ | head _ ih₁ | tail _ ih₁
   | strToSeq _ ih₁ | setToBag _ ih₁ | subBag _ ih₁ | domain _ _ ih₁ | funAsSeq _ _ ih₁
   | setAsFun _ _ ih₁ | bagUnion _ _ ih₁ | bagCardinality _ _ ih₁ | isABag _ _ ih₁
-  | bagToSet _ _ ih₁ => exact argsDet_one ih₁
+  | bagToSet _ _ ih₁ | seqSet _ ih₁ => exact argsDet_one ih₁
+  | subSeq _ _ _ _ _ _ ih₁ ih₂ ih₃ | subSeq_empty _ _ _ _ ih₁ ih₂ ih₃ =>
+    exact argsDet_three ih₁ ih₂ ih₃
   | emptyBag => exact argsDet_nil
   -- `mkSeq`/`bagOfAll`: `EvalBuiltinMotive` gives these two the builtin relation's own determinism
   -- directly (not `ArgsDet`) — proved self-contained via `himg`'s own induction hypothesis, same
@@ -1640,6 +1722,13 @@ theorem evalUnique' {Ξ : OperatorEnv} {Ω : Model Value} {M : Memory Value}
       obtain ⟨hyL, hyL'⟩ := Finset.notMem_union.mp hy
       exact bagOfAll_graph_ext hfin hfin'
         (λ u huB ↦ ihHimg y hyL u huB (himg' y hyL' u huB)) hto hof hto' hof'
+  | selectSeq hS img L himg hbool ihS ihHimg =>
+    intro w h₂; cases h₂ with
+    | selectSeq hS' img' L' himg' hbool' =>
+      obtain rfl := Value.ofSeq_inj.mp (ihS hS')
+      obtain ⟨y, hy⟩ := exists_fresh (L ∪ L')
+      obtain ⟨hyL, hyL'⟩ := Finset.notMem_union.mp hy
+      exact selectSeq_filter_ext λ u hu ↦ ihHimg y hyL u hu (himg' y hyL' u hu)
   -- `EvalList.nil` and `EvalPath.nil`: a wildcard is the only way to reach the second of two
   -- like-named alternatives of a mutual recursor.
   | _ _ h => cases h; rfl
@@ -1674,8 +1763,17 @@ theorem evalBuiltinUnique {Ξ : OperatorEnv} {Ω : Model Value} {M : Memory Valu
         obtain ⟨hyL, hyL'⟩ := Finset.notMem_union.mp hy
         exact bagOfAll_graph_ext hfin hfin'
           (λ u huB ↦ evalUnique' (himg y hyL u huB) (himg' y hyL' u huB)) hto hof hto' hof'
+  | selectSeq =>
+    cases h₁ with
+    | selectSeq hS img L himg hbool =>
+      cases h₂ with
+      | selectSeq hS' img' L' himg' hbool' =>
+        obtain rfl := Value.ofSeq_inj.mp (evalUnique' hS hS')
+        obtain ⟨y, hy⟩ := exists_fresh (L ∪ L')
+        obtain ⟨hyL, hyL'⟩ := Finset.notMem_union.mp hy
+        exact selectSeq_filter_ext λ u hu ↦ evalUnique' (himg y hyL u hu) (himg' y hyL' u hu)
   | _ =>
-    refine evalBuiltinUnique_of (λ _ _ _ _ hx hy ↦ evalUnique' hx hy) ?_ ?_ h₁ h₂
+    refine evalBuiltinUnique_of (λ _ _ _ _ hx hy ↦ evalUnique' hx hy) ?_ ?_ ?_ h₁ h₂
     all: decide
 
 /-- `EvalList` determinism, standalone: a list of expressions denotes at most one list of values.
@@ -1863,6 +1961,11 @@ private theorem forall_head {P : Expression Typ → Prop} {a : Expression Typ}
 private theorem forall_snd {P : Expression Typ → Prop} {a₁ a₂ : Expression Typ}
     {as : List (Expression Typ)} (h : ∀ e ∈ a₁ :: a₂ :: as, P e) : P a₂ :=
   h a₂ (List.mem_cons_of_mem _ List.mem_cons_self)
+
+/-- The third argument position's half of `forall_head`. -/
+private theorem forall_third {P : Expression Typ → Prop} {a₁ a₂ a₃ : Expression Typ}
+    {as : List (Expression Typ)} (h : ∀ e ∈ a₁ :: a₂ :: a₃ :: as, P e) : P a₃ :=
+  forall_snd λ e he ↦ h e (List.mem_cons_of_mem _ he)
 
 theorem evalLocal' {Ξ : OperatorEnv} {Ω : Model Value} {M₁ M₂ : Memory Value}
     {e : Expression Typ} {v : Value} (hΞ : Ξ.WellScoped)
@@ -2094,6 +2197,14 @@ theorem evalLocal' {Ξ : OperatorEnv} {Ω : Model Value} {M₁ M₂ : Memory Val
     | head _ ih₁ hag => exact .head (ih₁ (forall_head hag))
     | tail _ ih₁ hag => exact .tail (ih₁ (forall_head hag))
     | append _ _ ih₁ ih₂ hag => exact .append (ih₁ (forall_head hag)) (ih₂ (forall_snd hag))
+    | concat _ _ ih₁ ih₂ hag => exact .concat (ih₁ (forall_head hag)) (ih₂ (forall_snd hag))
+    | subSeq _ _ _ hm hmn hn ih₁ ih₂ ih₃ hag =>
+      exact .subSeq (ih₁ (forall_head hag)) (ih₂ (forall_snd hag)) (ih₃ (forall_third hag))
+        hm hmn hn
+    | subSeq_empty _ _ _ h ih₁ ih₂ ih₃ hag =>
+      exact .subSeq_empty (ih₁ (forall_head hag)) (ih₂ (forall_snd hag))
+        (ih₃ (forall_third hag)) h
+    | seqSet _ ih₁ hag => exact .seqSet (ih₁ (forall_head hag))
     | strToSeq _ ih₁ hag => exact .strToSeq (ih₁ (forall_head hag))
     | funAsSeq _ hf ih₁ hag => exact .funAsSeq (ih₁ (forall_head hag)) hf
     | setAsFun _ h ih₁ hag => exact .setAsFun (ih₁ (forall_head hag)) h
@@ -2137,6 +2248,17 @@ theorem evalLocal' {Ξ : OperatorEnv} {Ω : Model Value} {M₁ M₂ : Memory Val
         · subst hyz; rw [Finmap.lookup_insert, Finmap.lookup_insert]
         · rw [Finmap.lookup_insert_of_ne _ hyz, Finmap.lookup_insert_of_ne _ hyz]
           exact forall_head hag y hyF
+      · obtain rfl := List.mem_singleton.mp ha
+        have hyz : y = z := by simpa [Expression.freeVars] using hya
+        subst hyz; rw [Finmap.lookup_insert, Finmap.lookup_insert]
+    | selectSeq _ img L _ hbool ihS ihHimg hag =>
+      refine .selectSeq (ihS (forall_head hag)) img L
+        (λ z hz w hw ↦ ihHimg z hz w hw (λ y hy ↦ ?_)) hbool
+      rcases Expression.mem_freeVars_opCall.mp hy with hyF | ⟨a, ha, hya⟩
+      · by_cases hyz : y = z
+        · subst hyz; rw [Finmap.lookup_insert, Finmap.lookup_insert]
+        · rw [Finmap.lookup_insert_of_ne _ hyz, Finmap.lookup_insert_of_ne _ hyz]
+          exact forall_snd hag y hyF
       · obtain rfl := List.mem_singleton.mp ha
         have hyz : y = z := by simpa [Expression.freeVars] using hya
         subst hyz; rw [Finmap.lookup_insert, Finmap.lookup_insert]
@@ -3265,6 +3387,15 @@ private theorem evalSubst'_fwd {Ξ : OperatorEnv} {Ω : Model Value} {x : String
   | tail _ ih₁ hag hx => exact .tail (ih₁ (forall_head hag) hx)
   | append _ _ ih₁ ih₂ hag hx =>
     exact .append (ih₁ (forall_head hag) hx) (ih₂ (forall_snd hag) hx)
+  | concat _ _ ih₁ ih₂ hag hx =>
+    exact .concat (ih₁ (forall_head hag) hx) (ih₂ (forall_snd hag) hx)
+  | subSeq _ _ _ hm hmn hn ih₁ ih₂ ih₃ hag hx =>
+    exact .subSeq (ih₁ (forall_head hag) hx) (ih₂ (forall_snd hag) hx)
+      (ih₃ (forall_third hag) hx) hm hmn hn
+  | subSeq_empty _ _ _ h ih₁ ih₂ ih₃ hag hx =>
+    exact .subSeq_empty (ih₁ (forall_head hag) hx) (ih₂ (forall_snd hag) hx)
+      (ih₃ (forall_third hag) hx) h
+  | seqSet _ ih₁ hag hx => exact .seqSet (ih₁ (forall_head hag) hx)
   | strToSeq _ ih₁ hag hx => exact .strToSeq (ih₁ (forall_head hag) hx)
   | funAsSeq _ hf ih₁ hag hx => exact .funAsSeq (ih₁ (forall_head hag) hx) hf
   | setAsFun _ h ih₁ hag hx => exact .setAsFun (ih₁ (forall_head hag) hx) h
@@ -3320,6 +3451,19 @@ private theorem evalSubst'_fwd {Ξ : OperatorEnv} {Ω : Model Value} {x : String
     · obtain rfl := List.mem_singleton.mp ha
       have hyz : y = z := by simpa [Expression.freeVars] using hya
       subst hyz; rw [Finmap.lookup_insert, Finmap.lookup_insert]
+  | @selectSeq _ _ F _ _ img L _ hbool ihS ihHimg _ hag hx =>
+    refine .selectSeq (ihS (forall_head hag) hx) img (L ∪ e'.freeVars ∪ {x}) (λ z hz w hw ↦ ?_) hbool
+    obtain ⟨hzL, hze, hzx⟩ := freshParts hz
+    rw [← subst_opCall_synthCall (F := Expression.subst x e' F) rfl hzx]
+    refine ihHimg z hzL w hw (λ y hy hyx ↦ ?_) (xStep hzx hze hx)
+    rcases Expression.mem_freeVars_opCall.mp hy with hyF | ⟨a, ha, hya⟩
+    · by_cases hyz : y = z
+      · subst hyz; rw [Finmap.lookup_insert, Finmap.lookup_insert]
+      · rw [Finmap.lookup_insert_of_ne _ hyz, Finmap.lookup_insert_of_ne _ hyz]
+        exact forall_snd hag y hyF hyx
+    · obtain rfl := List.mem_singleton.mp ha
+      have hyz : y = z := by simpa [Expression.freeVars] using hya
+      subst hyz; rw [Finmap.lookup_insert, Finmap.lookup_insert]
   -- `EvalList.nil` and `EvalPath.nil`: a wildcard is the only way to reach the second of two
   -- like-named alternatives of a mutual recursor.
   | _ => exact .nil
@@ -3360,7 +3504,8 @@ private theorem bwdVar {Ξ : OperatorEnv} {Ω : Model Value} {x : String} {e' : 
 
 /-- Invert a `List.map` against a one-element list. `evalSubst'_bwd`'s `EvalBuiltin` arms are handed
 the *substituted* argument list by the derivation and have to recover the pre-substitution one;
-`argsMap_one`/`argsMap_two` do that at the two arities every arm but `EmptyBag` is defined at. -/
+`argsMap_one`/`argsMap_two`/`argsMap_three` do that at the arities every arm but `EmptyBag` is
+defined at. -/
 private theorem argsMap_one {α β : Type _} {f : α → β} {l : List α} {b : β} (h : l.map f = [b]) :
     ∃ a, l = [a] ∧ f a = b := by
   obtain ⟨a, l₁, rfl, hb, hl₁⟩ := List.map_eq_cons_iff.mp h
@@ -3373,6 +3518,14 @@ private theorem argsMap_two {α β : Type _} {f : α → β} {l : List α} {b₁
   obtain ⟨a₁, l₁, rfl, hb₁, hl₁⟩ := List.map_eq_cons_iff.mp h
   obtain ⟨a₂, rfl, hb₂⟩ := argsMap_one hl₁
   exact ⟨a₁, a₂, rfl, hb₁, hb₂⟩
+
+/-- `argsMap_one` at three arguments. -/
+private theorem argsMap_three {α β : Type _} {f : α → β} {l : List α} {b₁ b₂ b₃ : β}
+    (h : l.map f = [b₁, b₂, b₃]) :
+    ∃ a₁ a₂ a₃, l = [a₁, a₂, a₃] ∧ f a₁ = b₁ ∧ f a₂ = b₂ ∧ f a₃ = b₃ := by
+  obtain ⟨a₁, l₁, rfl, hb₁, hl₁⟩ := List.map_eq_cons_iff.mp h
+  obtain ⟨a₂, a₃, rfl, hb₂, hb₃⟩ := argsMap_two hl₁
+  exact ⟨a₁, a₂, a₃, rfl, hb₁, hb₂, hb₃⟩
 
 private theorem evalSubst'_bwd {Ξ : OperatorEnv} {Ω : Model Value} {x : String}
     {e' : Expression Typ} {v' : Value} (hΞ : Ξ.WellScoped) (hlc : e'.LC) :
@@ -4141,6 +4294,21 @@ private theorem evalSubst'_bwd {Ξ : OperatorEnv} {Ω : Model Value} {x : String
     obtain ⟨_, _, rfl, hb₁, hb₂⟩ := argsMap_two hsub
     exact .append (ih₁ hb₁ (forall_head hag) hN'x hev')
       (ih₂ hb₂ (forall_snd hag) hN'x hev')
+  | concat _ _ ih₁ ih₂ hsub hag hN'x hev' =>
+    obtain ⟨_, _, rfl, hb₁, hb₂⟩ := argsMap_two hsub
+    exact .concat (ih₁ hb₁ (forall_head hag) hN'x hev')
+      (ih₂ hb₂ (forall_snd hag) hN'x hev')
+  | subSeq _ _ _ hm hmn hn ih₁ ih₂ ih₃ hsub hag hN'x hev' =>
+    obtain ⟨_, _, _, rfl, hb₁, hb₂, hb₃⟩ := argsMap_three hsub
+    exact .subSeq (ih₁ hb₁ (forall_head hag) hN'x hev') (ih₂ hb₂ (forall_snd hag) hN'x hev')
+      (ih₃ hb₃ (forall_third hag) hN'x hev') hm hmn hn
+  | subSeq_empty _ _ _ h ih₁ ih₂ ih₃ hsub hag hN'x hev' =>
+    obtain ⟨_, _, _, rfl, hb₁, hb₂, hb₃⟩ := argsMap_three hsub
+    exact .subSeq_empty (ih₁ hb₁ (forall_head hag) hN'x hev') (ih₂ hb₂ (forall_snd hag) hN'x hev')
+      (ih₃ hb₃ (forall_third hag) hN'x hev') h
+  | seqSet _ ih₁ hsub hag hN'x hev' =>
+    obtain ⟨_, rfl, hb₁⟩ := argsMap_one hsub
+    exact .seqSet (ih₁ hb₁ (forall_head hag) hN'x hev')
   | strToSeq _ ih₁ hsub hag hN'x hev' =>
     obtain ⟨_, rfl, hb₁⟩ := argsMap_one hsub
     exact .strToSeq (ih₁ hb₁ (forall_head hag) hN'x hev')
@@ -4229,6 +4397,21 @@ private theorem evalSubst'_bwd {Ξ : OperatorEnv} {Ω : Model Value} {x : String
       · subst hyz; rw [Finmap.lookup_insert, Finmap.lookup_insert]
       · rw [Finmap.lookup_insert_of_ne _ hyz, Finmap.lookup_insert_of_ne _ hyz]
         exact forall_head hag y hyF hyx
+    · obtain rfl := List.mem_singleton.mp ha
+      have hyz : y = z := by simpa [Expression.freeVars] using hya
+      subst hyz; rw [Finmap.lookup_insert, Finmap.lookup_insert]
+  | selectSeq _ img L _ hbool ihS ihHimg hsub hag hN'x hev' =>
+    obtain ⟨S₀, F₀, rfl, hS₀, hF₀⟩ := argsMap_two hsub
+    refine .selectSeq (ihS hS₀ (forall_head hag) hN'x hev') img (L ∪ e'.freeVars ∪ {x})
+      (λ z hz w hw ↦ ?_) hbool
+    obtain ⟨hzL, hze, hzx⟩ := freshParts hz
+    refine ihHimg z hzL w hw (subst_opCall_synthCall hF₀ hzx)
+      (λ y hy hyx ↦ ?_) (xStep hzx hN'x) (evStep hze hev')
+    rcases Expression.mem_freeVars_opCall.mp hy with hyF | ⟨a, ha, hya⟩
+    · by_cases hyz : y = z
+      · subst hyz; rw [Finmap.lookup_insert, Finmap.lookup_insert]
+      · rw [Finmap.lookup_insert_of_ne _ hyz, Finmap.lookup_insert_of_ne _ hyz]
+        exact forall_snd hag y hyF hyx
     · obtain rfl := List.mem_singleton.mp ha
       have hyz : y = z := by simpa [Expression.freeVars] using hya
       subst hyz; rw [Finmap.lookup_insert, Finmap.lookup_insert]

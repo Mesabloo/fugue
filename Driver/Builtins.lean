@@ -72,14 +72,25 @@ private def naturalsDeclarations : List Decl :=
     builtinOp "Naturals" (.operator [.int, .int] (.set .int)) ".." [("x", 0), ("y", 0)],
     builtinOp "Naturals" (.set .int) "Nat" [] ]
 
-/-- `Sequences`'s operators. `Len` returns `Int`; `Head` returns bare `a`; `Tail`/`Append` return
-`Seq(a)`. -/
+/-- `Sequences`'s operators — every one the real module exports. `Len` returns `Int`; `Head`
+returns bare `a`; `Tail`/`Append`/`\o`/`SubSeq`/`SelectSeq` return `Seq(a)`. `\o` is concatenation
+(`\circ` is the same operator, spelled differently). `SubSeq(s, m, n)` is the subsequence from
+index `m` to `n` inclusive, `SelectSeq(s, Test)` the subsequence of elements satisfying `Test`.
+`Seq(S)` is the set of all finite sequences over `S` — infinite for any non-empty `S`, like `Nat`,
+so the generated program can test membership in it but not enumerate it. -/
 private def sequencesDeclarations : List Decl :=
+  let seqA : TypedTLAPlus.Typ := .seq (.var "a")
   [ builtinOp "Sequences" (.operator [.seq (.var "a")] .int) "Len" [("s", 0)],
     builtinOp "Sequences" (.operator [.seq (.var "a")] (.var "a")) "Head" [("s", 0)],
     builtinOp "Sequences" (.operator [.seq (.var "a")] (.seq (.var "a"))) "Tail" [("s", 0)],
     builtinOp "Sequences" (.operator [.seq (.var "a"), .var "a"] (.seq (.var "a"))) "Append"
-      [("s", 0), ("e", 0)] ]
+      [("s", 0), ("e", 0)],
+    builtinOp "Sequences" (.operator [seqA, seqA] seqA) "\\o" [("s", 0), ("t", 0)],
+    builtinOp "Sequences" (.operator [seqA, .int, .int] seqA) "SubSeq"
+      [("s", 0), ("m", 0), ("n", 0)],
+    builtinOp "Sequences" (.operator [seqA, .operator [.var "a"] .bool] seqA) "SelectSeq"
+      [("s", 0), ("Test", 1)],
+    builtinOp "Sequences" (.operator [.set (.var "a")] (.set seqA)) "Seq" [("S", 0)] ]
 
 /-- `Integers`'s operators: `Int` itself and unary minus (`-.`, distinct from binary `-` by the
 parser's `InfixOperator.canonicalName`). `Integers` `«extends» := ["Naturals"]`, so a module doing

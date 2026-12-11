@@ -311,6 +311,23 @@ noncomputable def posNatSet : Value :=
   rintro ⟨k, -, rfl⟩
   exact ofInt_mem_int
 
+/-- `Sequences!Seq(S)`: every finite sequence whose elements all lie in `S`. One `powerset` layer
+bounds it, since each element is itself a graph `⊆ posNatSet.prod S`. -/
+noncomputable def seqSet (S : Value) : Value :=
+  ZFSet.sep (λ z ↦ ∃ vs : List Value, z = ofSeq vs ∧ ∀ v ∈ vs, v ∈ S)
+    (ZFSet.powerset (posNatSet.prod S))
+
+/-- `Seq(S)` holds exactly the sequences over `S`. -/
+theorem mem_seqSet {z S : Value} :
+    z ∈ seqSet S ↔ ∃ vs : List Value, z = ofSeq vs ∧ ∀ v ∈ vs, v ∈ S := by
+  rw [seqSet, ZFSet.mem_sep, and_iff_right_iff_imp]
+  rintro ⟨vs, rfl, hvs⟩
+  rw [ZFSet.mem_powerset]
+  intro w hw
+  obtain ⟨i, hi, rfl⟩ := mem_ofSeq.mp hw
+  refine ZFSet.pair_mem_prod.mpr ⟨mem_posNatSet.mpr ⟨(i + 1 : ℕ), ?_, rfl⟩, hvs _ (List.getElem_mem hi)⟩
+  omega
+
 /-- `B` is a bag value: a total function from some carrier set into the strictly positive
 integers — `Bags!IsABag`'s own defining condition, `B ∈ [DOMAIN B -> {n ∈ Nat : n > 0}]`. -/
 def IsBagVal (B : Value) : Prop := ∃ A : Value, ZFSet.IsFunc A posNatSet B

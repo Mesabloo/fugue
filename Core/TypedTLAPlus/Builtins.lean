@@ -39,7 +39,7 @@ inductive BuiltinOp : Type
   -- `Naturals` (`Driver/Builtins.lean`).
   | plus | minus | times | intDiv | mod | pow | lt | gt | leq | geq | dotdot | natSet
   -- `Sequences`.
-  | len | head | tail | append
+  | len | head | tail | append | concat | subSeq | selectSeq | seqSet
   -- `Integers` — `Int` and unary minus, as in real TLA⁺ (`Naturals` has no negatives).
   | intSet | unaryMinus
   -- `FiniteSets`.
@@ -77,6 +77,8 @@ def builtinOpOf? : Origin → Option BuiltinOp
     | _ => none
   | .module "Sequences" name => match name with
     | "Len" => some .len | "Head" => some .head | "Tail" => some .tail | "Append" => some .append
+    | "\\o" => some .concat | "SubSeq" => some .subSeq | "SelectSeq" => some .selectSeq
+    | "Seq" => some .seqSet
     | _ => none
   | .module "Integers" name => match name with
     | "Int" => some .intSet | "-." => some .unaryMinus

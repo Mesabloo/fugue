@@ -118,6 +118,79 @@ func Append[T any](s Seq[T], e T) Seq[T] {
 	return append(slices.Clone(s), e)
 }
 
+// Concat compiles s \o t (equivalently s \circ t): the elements of s followed
+// by those of t.
+//
+// It always builds a fresh slice, for the same reason Append copies. Either
+// operand may be the nil sequence, which has no unused slot to skip, so each
+// is only resliced past slot 0 once it is known to be non-empty.
+func Concat[T any](s, t Seq[T]) Seq[T] {
+	out := make(Seq[T], 1, 1+length(s)+length(t))
+	if length(s) > 0 {
+		out = append(out, s[1:]...)
+	}
+	if length(t) > 0 {
+		out = append(out, t[1:]...)
+	}
+	return out
+}
+
+// SubSeq compiles SubSeq(s, m, n): the elements of s from index m to index n
+// inclusive.
+//
+// When n < m the result is the empty sequence, whatever m and n are, as in
+// TLA+. Otherwise both ends must lie in 1..Len(s); anything else is undefined
+// in TLA+, and panics here, as for SeqIndex.
+//
+// The result is a reslice rather than a copy, for the same reason Tail's is:
+// the old element m-1 becomes the new unused slot, and nothing writes through a
+// Seq.
+func SubSeq[T any](s Seq[T], m, n Int) Seq[T] {
+	if IntOrd.Lt(n, m) {
+		return MkSeq[T]()
+	}
+	lo, hi := checkIndex(s, m), checkIndex(s, n)
+	return s[lo-1 : hi+1]
+}
+
+// SeqSet compiles Seq(S): the set of all finite sequences whose elements are
+// all in S.
+//
+// Seq({}) is {<<>>}, finite, so it is built as an ordinary set — the
+// predicate branch is reserved for genuinely infinite sets (see Collect). For
+// any other S the set is infinite, and is the predicate testing every element
+// for membership in S; like Nat, it supports membership and anything that does
+// not need to enumerate it.
+func SeqSet[T any](o Ord[T], s Set[T]) Set[Seq[T]] {
+	if s.pred == nil && len(s.elems) == 0 {
+		return MkSet(SeqOrd(o), MkSeq[T]())
+	}
+	return Collect(func(q Seq[T]) bool {
+		for i := 1; i <= length(q); i++ {
+			if !SetIn(o, s, q[i]) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// SelectSeq compiles SelectSeq(s, Test): the elements of s satisfying test, in
+// their original order.
+//
+// test is the compiled operator Test itself, so it returns a TLA+ Bool rather
+// than the Go bool that SetFilter's predicate does. The result is a fresh
+// slice, for the same reason Append copies.
+func SelectSeq[T any](s Seq[T], test func(x T) Bool) Seq[T] {
+	out := make(Seq[T], 1, 1+length(s))
+	for i := 1; i <= length(s); i++ {
+		if test(s[i]) {
+			out = append(out, s[i])
+		}
+	}
+	return out
+}
+
 // FunAsSeq compiles Fugue!FunAsSeq(f), reading a function back as the sequence
 // it encodes.
 //

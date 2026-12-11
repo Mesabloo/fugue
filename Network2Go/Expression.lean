@@ -465,6 +465,20 @@ partial def compileBuiltinCall (pos : SourceSpan) (mod name : String) (τ : Typ)
   | "Sequences", "Head", [s] => return tlaplusCall "Head" [s]
   | "Sequences", "Tail", [s] => return tlaplusCall "Tail" [s]
   | "Sequences", "Append", [s, e] => return tlaplusCall "Append" [s, e]
+  | "Sequences", "\\o", [s, t] => return tlaplusCall "Concat" [s, t]
+  -- `Test` compiles like any other operator reference, as `BagOfAll`'s `F` below does, so the
+  -- runtime calls it directly — returning a `tlaplus.Bool`, not the Go `bool` `compilePredicate`'s
+  -- callbacks return.
+  | "Sequences", "SelectSeq", [s, test] => return tlaplusCall "SelectSeq" [s, test]
+  | "Sequences", "SubSeq", [s, m, n] => return tlaplusCall "SubSeq" [s, m, n]
+  -- Infinite for any non-empty `S`, so backed by `tlaplus.Set`'s predicate branch like `Nat`: it
+  -- needs the element dictionary to test membership in `S`.
+  | "Sequences", "Seq", [s] =>
+    match τ with
+    | .operator [.set ρ] _ => return tlaplusCall "SeqSet" [← ordDict ρ, s]
+    | _ =>
+      throw (.internalInvariantViolated pos
+        s!"'Seq' has type {repr τ}, which type checking should already have rejected")
   -- Every `Set` is finite by construction — the representation is its elements — so the predicate
   -- is constantly true and the count is the element count.
   | "FiniteSets", "IsFiniteSet", [_] => return tlaBool .true

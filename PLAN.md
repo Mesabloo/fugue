@@ -820,7 +820,8 @@ instantiation, below):
   carries only the ~14 `EXTENDS`-independent intrinsics (`=`, `/=`, `/\`, `\/`, `=>`, `<=>`,
   `\neg`, `\in`, `\notin`, `\subseteq`, `\cup`, `\cap`, `\`, `DOMAIN`, plus temporal ones,
   §9.11). Everything else — `+`/`-`/`*`/`\div`/`%`/`^`/`..`/comparisons/`Nat` (`Naturals`),
-  `Int`/`-.` (`Integers`), `Len`/`Head`/`Tail`/`Append` (`Sequences`), populated
+  `Int`/`-.` (`Integers`), `Len`/`Head`/`Tail`/`Append`/`\o`/`SubSeq`/`SelectSeq`/`Seq`
+  (`Sequences`), populated
   `Bags`/`FiniteSets` — is real declarations in `Driver/Modules.lean`'s
   `builtinModules["Naturals"]` etc. (`naturalsDeclarations`/`sequencesDeclarations`/…),
   seen only via an actual `EXTENDS Naturals`/`EXTENDS Sequences`, through the same
@@ -952,6 +953,22 @@ instantiation, below):
     case has, proven via `Value.IsBagVal.mem_iff` — a bag's own graph already *is*
     `{pair w (ofNat (copiesInRaw w v)) | w ∈ rawDom v}`, so the eta-expansion reconstructs it
     exactly.
+  - **`Sequences` carries real module's full export list**: `Len`/`Head`/`Tail`/`Append`,
+    `\o : (Seq(a), Seq(a)) => Seq(a)` (parser maps `\circ` to same `InfixOperator`, canonical
+    name `"\\o"`), `SubSeq : (Seq(a), Int, Int) => Seq(a)`, `SelectSeq : (Seq(a), (a) => Bool)
+    => Seq(a)`, `Seq : (Set(a)) => Set(Seq(a))`. All compile to Go: `\o` → `tlaplus.Concat`
+    (fresh slice); `SubSeq` → `tlaplus.SubSeq` (reslice like `Tail`, `<<>>` when `n < m`, panics
+    when `m`/`n` outside `1 .. Len(s)` otherwise); `SelectSeq` → `tlaplus.SelectSeq` (`Test`
+    compiles like `BagOfAll`'s `F`, plain Go function value returning `tlaplus.Bool`); `Seq` →
+    `tlaplus.SeqSet`, `Set`'s predicate branch like `Nat` (membership = every element in `S`,
+    enumeration panics) — except `Seq({})`, finite `{<<>>}`, built as ordinary set since predicate
+    branch must denote genuinely infinite set. `EvalBuiltin` rules: `concat` closed form
+    (`ofSeq (vs ++ ws)`); `subSeq` closed form `ofSeq ((vs.drop (m-1)).take (n-m+1))` under
+    `1 ≤ m ≤ n ≤ Len`, plus `subSeq_empty` (`n < m` ⇒ `<<>>`), disjoint so determinism needs no
+    overlap argument; `seqSet` → `Value.seqSet S` (`sep` over `powerset (posNatSet.prod S)`,
+    `allBagsOfSubset`'s construction); `selectSeq` existence law like `mkSeq`'s (`himg` calls
+    `Test` via synthesized `.opCall` under fresh binder, `hbool` demands boolean at every element,
+    result `ofSeq (vs.filter (img · = tru))`).
 
   Each declaration only needs a name/type binding (`Decl.bindings`) — bodies never
   re-examined (standard-library operators replaced by backend-native implementations at
@@ -1324,8 +1341,8 @@ correctness sketch is the chapter's only remaining stub):
   panics on empty (and, now, on an infinite `S`). Over an uninterpreted constant type the
   result is implementation-dependent (integrator's order — see `Address`).
 
-  `pred` is the infinite branch, added for `Nat`/`Int` (`NatSet`/`IntSet`, `naturals.go`,
-  §9.15): a plain characteristic predicate, no backing slice. Buys `SetIn` outright, plus
+  `pred` is the infinite branch, for `Nat`/`Int`/`Seq(S)` (`NatSet`/`IntSet`, `naturals.go`,
+  §9.15; `SeqSet`, `sequences.go`, `S` nonempty): a plain characteristic predicate, no backing slice. Buys `SetIn` outright, plus
   whatever `SetUnion`/`SetIntersect`/`SetDifference` can decide by enumerating whichever
   operand is actually finite (`SetIntersect`/`SetDifference` can *demote* to a genuinely finite
   result this way — `Nat \cap {1,2,3}` is a real finite value, not a panic; `SetUnion` never
