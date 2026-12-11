@@ -418,6 +418,9 @@ here on purpose — see this directory directly for contents.
 - `diagnostics/<code>.md` — one page per diagnostic code, printed by `fugue explain`.
 - `diagnostics/DIAG_STYLE.md` — the template every `<code>.md` page follows.
 
+## `tla/`
+- `Fugue.tla` — the builtin `Fugue` module as readable TLA⁺, never loaded by the compiler.
+
 ## `scripts/`
 - `DumpFacts.lean` — extracts local theorems, class fields and tactics into the fact database (`lake exe dumpFacts`).
 - `facts` — queries and curates that database.

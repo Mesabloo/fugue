@@ -891,6 +891,19 @@ instantiation, below):
     (§9.10) was never the blocker for a *named* operator argument, only for an anonymous one,
     and nobody had written the composition. Not a cast: `StrToSeq` stays coercion-only, `"abc"[2]`
     synthesis-position failures stay a known limitation (needs `LET`/`IN`, §9.2).
+  - **`Fugue` always builtin, never searched.** `builtinOnlyModules` (`Driver/Builtins.lean`)
+    lists it; `locate` returns builtin before any directory lookup, so a `Fugue.tla` beside a
+    spec or on `-I` is not E0022, not read, not even stat'd. Cost: user module named `Fugue`
+    silently unusable — name reserved. No byte/version check of a found file on purpose: copy
+    must not be tied to one compiler version. Standard modules keep ambiguity rule (TLC ships
+    own copies, no need to place them beside a spec).
+  - **User-facing copy: `tla/Fugue.tla`.** Plain TLA⁺ for reading and for other tools
+    (SANY/TLC/Apalache), never loaded. Same operators, same `@type`s as `fugueDeclarations`;
+    hand-synced, no drift check. Does not type-check under `fugue` itself (`MkSeq`/`FunAsSeq`
+    bodies are functions where annotation says `Seq(a)` — the very gap the builtins fill). Order is `CONSTANT _ \prec _` (unspecified ⇒ parameter, TLC model supplies
+    it), other three derived the way `tlaplus.Ord` derives them. Downcasts carry real
+    definitions (`FunAsSeq(f) == f`, Apalache's `SetAsFun`, `[i \in 1..N |-> F(i)]`), so file
+    stands in for `Fugue` under SANY/TLC/Apalache.
   - **`Bags`'s representation and reference semantics.** `Bag(τ)` is `Typ.bag τ`, a dedicated
     type, but at the runtime `Value` level a bag *is* the same `ZFSet` shape a `τ → Int` function
     is — a graph, `IsPFunc`/`IsFunc`-recognized, no separate `Value` constructor. The one-direction

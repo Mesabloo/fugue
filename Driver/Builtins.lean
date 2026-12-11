@@ -12,8 +12,9 @@ public section
 
   Kept as full `Module`s (not a bare declaration list) so the `Γ`-merge step in
   `Driver/Modules.lean`'s `compileModule` treats a builtin hit and a real resolved dependency
-  identically. Still subject to the same ambiguity rule as any other candidate source: a user's
-  own module of the same name is not silently shadowed by a builtin, or vice versa.
+  identically. Each standard module is still subject to the same ambiguity rule as any other
+  candidate source: a user's own module of the same name is not silently shadowed by a builtin, or
+  vice versa. `Fugue` is the exception (`builtinOnlyModules`): it always means the builtin.
 -/
 
 /-- The span every synthesized builtin body node is registered at. A builtin operator has no
@@ -156,7 +157,10 @@ subtyping's `Seq(τ) <: Int → τ` axiom cannot give. Partial: defined only whe
 for some `n`, and the generated program aborts otherwise. `SetAsFun : Set(<<a,b>>) => (a -> b)`
 reads a set of pairs as a function, aborting when two pairs share a first component. Both are
 Apalache operators; a call to either raises `-Wunsafe`. `MkSeq : (Int, (Int -> a)) => Seq(a)` is
-the total sequence constructor `[i ∈ 1 .. N ↦ F(i)]` — safe, no warning. -/
+the total sequence constructor `[i ∈ 1 .. N ↦ F(i)]` — safe, no warning.
+
+`tla/Fugue.tla` presents this module to users as TLA⁺, listing the same operators at the
+same types; the compiler never reads it. -/
 private def addressOrderOp (name : String) : Decl :=
   builtinOp "Fugue" (.operator [.address, .address] .bool) name [("x", 0), ("y", 0)]
 
@@ -187,5 +191,11 @@ def builtinModules : Std.HashMap String TypedModule := Std.HashMap.ofList <|
       pcalAlgorithm := none
       declarations₂ := []
     } : TypedModule))
+
+/-- The builtin modules `EXTENDS` resolves without searching any directory: for these names the
+builtin is the only candidate, and a same-named `.tla` file is never looked at, let alone read.
+Only `Fugue`, the compiler's own module, whose readable TLA⁺ copy other tools need to find beside
+a specification. Every other builtin is still searched for, so a same-named file is ambiguous. -/
+def builtinOnlyModules : List String := ["Fugue"]
 
 end

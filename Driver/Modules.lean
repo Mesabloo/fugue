@@ -173,8 +173,13 @@ Two searched directories naming the *same* file contribute one candidate, not tw
 ambiguity. Sameness is decided by `IO.FS.realPath`, so a relative and an absolute spelling of one
 directory, a `.`/`..` detour, and a symlink all collapse; what a genuine ambiguity then reports is
 still each candidate as it was *spelled*, since that is what the user wrote and what they would
-have to change. -/
+have to change.
+
+A name in `builtinOnlyModules` skips the search: its builtin is returned without any directory
+being looked at. -/
 private def locate (name : String) (containingDir : Option System.FilePath) : m Candidate := do
+  if builtinOnlyModules.contains name then
+    if let some mod := builtinModules[name]? then return .builtin mod
   let mut found : List (String × Candidate) := []
   let mut seen : List String := []
   if let some mod := builtinModules[name]? then
