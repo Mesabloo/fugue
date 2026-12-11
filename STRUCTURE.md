@@ -5,6 +5,7 @@ Directory map: where each file lives, one line each. `PLAN.md` says what a pass 
 move.
 
 ## Root modules
+- `LICENSE` — BSD-3-Clause, covering everything outside `runtime/` and `persistent/`.
 - `go.mod` — the root Go module (github.com/mesabloo/fugue), covering `runtime/` and
   `persistent/`. Each `examples/*` subdirectory is its own separate module (see `examples/`).
 - `go.work` — ties the root module and every `examples/*` module together for local
@@ -264,6 +265,7 @@ Generic proof infrastructure.
 
 ## `runtime/`
 Go, not Lean — the library generated code links against. Every package is a subdirectory.
+- `LICENSE` — 0BSD, covering `runtime/` and everything under it.
 
 ### `runtime/comm/`
 - `comm.go` — `Sender[T]`/`Receiver[T]` interfaces.
@@ -402,6 +404,7 @@ tied to the root module for `runtime/*` imports by the root `go.work` — see "R
 ## `persistent/`
 Go, not Lean — data structures the runtime needs. Root `go.mod` covers this directory and
 `runtime/`.
+- `LICENSE` — 0BSD, covering `persistent/` and everything under it.
 - `treemap/node.go`, `treemap/balance.go`, `treemap/treemap.go`, `treemap/iter.go` — a persistent
   ordered map with a caller-supplied comparison.
 - `treemap/treemap_test.go` — its tests.
